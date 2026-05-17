@@ -1,0 +1,360 @@
+From ec6bc444173a9e224c18ce1929bfe0ce585d52d8 Mon Sep 17 00:00:00 2001
+From: Hunter B Hough <git@hough.ink>
+Date: Sun, 17 May 2026 13:13:24 -0400
+Subject: [PATCH 3/3] chore: add anvil patch management (Makefile +
+ upgrade-anvil.sh)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Standardize this fork on the same anvil pattern used by the sibling forks
+under ~/code/forks (cass, mcporter, openclaw, gastownhall/beads):
+
+  upstream  → https://github.com/garrytan/gbrain (master)
+  origin    → git@github.com:hunterBhough/gbrain.git (anvil)
+
+Local edits live as numbered patches under patches/, generated from the
+divergence anvil..upstream/master via `make patches`. On upgrade,
+`make upgrade` (→ scripts/upgrade-anvil.sh) rebases anvil onto a fresh
+upstream/master and refreshes patches/.
+
+Adapted from gastownhall/beads' rebase-based flow; parameterized for
+gbrain's upstream branch name (master, not main).
+
+Also ships scripts/sync-viki-gbrain-skills.sh as a diagnostic — diffs the
+upstream openclaw.plugin.json .skills array against Viki's vendor:gbrain
+refs in ~/.mill/personas/viki/.mill.yaml. Run anytime to surface upstream
+skill adds/removes; not part of the upgrade flow.
+---
+ Makefile                           |  45 ++++++++++
+ scripts/sync-viki-gbrain-skills.sh | 139 +++++++++++++++++++++++++++++
+ scripts/upgrade-anvil.sh           | 119 ++++++++++++++++++++++++
+ 3 files changed, 303 insertions(+)
+ create mode 100644 Makefile
+ create mode 100755 scripts/sync-viki-gbrain-skills.sh
+ create mode 100755 scripts/upgrade-anvil.sh
+
+diff --git a/Makefile b/Makefile
+new file mode 100644
+index 0000000..c985a2e
+--- /dev/null
++++ b/Makefile
+@@ -0,0 +1,45 @@
++# Makefile for gbrain (anvil patch management)
++#
++# This fork sits on top of garrytan/gbrain via the standard anvil pattern:
++#   upstream  → https://github.com/garrytan/gbrain (master)
++#   origin    → git@github.com:hunterBhough/gbrain.git (anvil)
++#
++# Local edits live as numbered patches under patches/, generated from the
++# divergence anvil..upstream/master. On upgrade, scripts/upgrade-anvil.sh
++# rebases anvil onto a fresh upstream/master and refreshes patches/.
++
++.PHONY: patches upgrade sync-viki-gbrain-skills help
++
++# Export current local commits (anvil vs upstream/master) to patches/.
++# Run this after adding or amending a local patch commit.
++#   make patches
++patches:
++	@echo "Exporting patches from anvil -> upstream/master divergence..."
++	@mkdir -p patches
++	@rm -f patches/*.patch
++	@git format-patch upstream/master..HEAD --output-directory patches/ -- . ':!patches/'
++	@echo "Patches written to patches/:"
++	@ls patches/*.patch 2>/dev/null | sed 's|patches/||'
++
++# Upgrade to latest upstream and replay local patches via rebase.
++# Fetches upstream/master, rebases anvil onto it, regenerates patches/.
++# Handles conflicts with clear instructions; bail-out is safe.
++#   make upgrade
++upgrade:
++	@bash scripts/upgrade-anvil.sh
++
++# Diagnostic: compare the upstream openclaw.plugin.json .skills array (read
++# from origin/master before stripping) against Viki's vendor:gbrain refs in
++# ~/.mill/personas/viki/.mill.yaml. Surfaces upstream skill adds/removes.
++# Not part of the upgrade flow; safe to run anytime.
++#   make sync-viki-gbrain-skills
++sync-viki-gbrain-skills:
++	@bash scripts/sync-viki-gbrain-skills.sh
++
++# Show help
++help:
++	@echo "gbrain anvil patch management:"
++	@echo "  make patches                  - Export local commits to patches/"
++	@echo "  make upgrade                  - Fetch upstream/master, rebase anvil, refresh patches/"
++	@echo "  make sync-viki-gbrain-skills  - Diff upstream skills vs Viki's .mill.yaml"
++	@echo "  make help                     - Show this help message"
+diff --git a/scripts/sync-viki-gbrain-skills.sh b/scripts/sync-viki-gbrain-skills.sh
+new file mode 100755
+index 0000000..88d3b86
+--- /dev/null
++++ b/scripts/sync-viki-gbrain-skills.sh
+@@ -0,0 +1,139 @@
++#!/usr/bin/env bash
++# sync-viki-gbrain-skills.sh — detect upstream gbrain skill drift vs Viki.
++#
++# We strip the `.skills` array from openclaw.plugin.json on the anvil branch
++# (see patches/0001-*) so the gbrain OpenClaw plugin stops auto-injecting all
++# ~34 gbrain skills into every agent's prompt. That means the working-tree
++# manifest has no .skills array to read from — instead, this script reads the
++# array directly from `upstream/master` via `git show` and diffs it against
++# Viki's vendor:gbrain refs in `~/.mill/personas/viki/.mill.yaml`.
++#
++# Purpose: catch new gbrain skills the upstream author ships that Viki
++# doesn't have yet (and stale skills upstream dropped that Viki still
++# references). Reports only — never modifies the working tree or Viki's
++# .mill.yaml. Apply edits to Viki's .mill.yaml manually.
++#
++# Usage:
++#   make sync-viki-gbrain-skills          # default — fetches upstream first
++#   GBRAIN_NO_FETCH=1 make sync-viki-...  # skip fetch (use cached upstream)
++
++set -euo pipefail
++
++# Skills we never want surfaced to Viki even if upstream advertises them.
++# Edit this list when a new gbrain skill ships that Viki shouldn't have.
++IGNORE=(setup migrate publish skill-creator)
++
++UPSTREAM_REF="upstream/master"
++MANIFEST_PATH="openclaw.plugin.json"
++VIKI_MILL="${HOME}/.mill/personas/viki/.mill.yaml"
++
++REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
++cd "$REPO_ROOT"
++
++if [[ ! -f "$VIKI_MILL" ]]; then
++  echo "fatal: $VIKI_MILL not found" >&2
++  exit 1
++fi
++
++if ! git rev-parse --verify "$UPSTREAM_REF" >/dev/null 2>&1; then
++  echo "fatal: $UPSTREAM_REF not found — wire the upstream remote first:" >&2
++  echo "  git remote add upstream https://github.com/garrytan/gbrain" >&2
++  exit 1
++fi
++
++# 1. Refresh upstream so we're comparing against the latest available
++#    (unless GBRAIN_NO_FETCH=1).
++if [[ "${GBRAIN_NO_FETCH:-0}" != "1" ]]; then
++  echo "▸ Fetching $UPSTREAM_REF..."
++  git fetch upstream --quiet
++fi
++
++# 2. Read .skills array from upstream/master:openclaw.plugin.json
++UPSTREAM_MANIFEST_JSON="$(git show "${UPSTREAM_REF}:${MANIFEST_PATH}" 2>/dev/null || true)"
++if [[ -z "$UPSTREAM_MANIFEST_JSON" ]]; then
++  echo "fatal: could not read ${UPSTREAM_REF}:${MANIFEST_PATH}" >&2
++  exit 1
++fi
++
++if ! jq -e 'has("skills")' <<<"$UPSTREAM_MANIFEST_JSON" >/dev/null; then
++  echo "✓ Upstream openclaw.plugin.json has no .skills array — nothing to sync."
++  echo "  (Either upstream adopted the same strip, or the schema changed.)"
++  exit 0
++fi
++
++mapfile -t UPSTREAM_SKILLS < <(
++  jq -r '.skills[]' <<<"$UPSTREAM_MANIFEST_JSON" | sed 's|^skills/||' | sort -u
++)
++
++# 3. Apply ignore list
++declare -A IGNORE_MAP=()
++for s in "${IGNORE[@]}"; do IGNORE_MAP["$s"]=1; done
++
++FILTERED_UPSTREAM=()
++for s in "${UPSTREAM_SKILLS[@]}"; do
++  if [[ -z "${IGNORE_MAP[$s]:-}" ]]; then
++    FILTERED_UPSTREAM+=("$s")
++  fi
++done
++
++# 4. Read Viki's current gbrain refs
++mapfile -t VIKI_GBRAIN < <(
++  yq -r '.skills[]? | select(test("^vendor:gbrain/skills/"))' "$VIKI_MILL" 2>/dev/null \
++    | sed 's|^vendor:gbrain/skills/||' \
++    | grep -v '^$' \
++    | sort -u
++)
++
++# 5. Compute diffs
++MISSING=()
++for s in "${FILTERED_UPSTREAM[@]}"; do
++  hit=0
++  for v in "${VIKI_GBRAIN[@]:-}"; do
++    [[ "$s" == "$v" ]] && { hit=1; break; }
++  done
++  [[ "$hit" -eq 0 ]] && MISSING+=("$s")
++done
++
++STALE=()
++for v in "${VIKI_GBRAIN[@]:-}"; do
++  hit=0
++  for s in "${FILTERED_UPSTREAM[@]}"; do
++    [[ "$v" == "$s" ]] && { hit=1; break; }
++  done
++  [[ "$hit" -eq 0 ]] && STALE+=("$v")
++done
++
++# 6. Report
++UPSTREAM_SHA="$(git rev-parse --short "$UPSTREAM_REF")"
++
++echo
++echo "=== gbrain ↔ viki .mill.yaml sync ==="
++echo "  upstream:                                  ${UPSTREAM_REF} @ ${UPSTREAM_SHA}"
++echo "  upstream skills (after ignore=${IGNORE[*]}): ${#FILTERED_UPSTREAM[@]}"
++echo "  viki vendor:gbrain refs:                   ${#VIKI_GBRAIN[@]}"
++echo
++
++if [[ "${#MISSING[@]}" -gt 0 ]]; then
++  echo "++ Upstream has these skills that Viki doesn't (consider adding):"
++  for s in "${MISSING[@]}"; do
++    echo "  - vendor:gbrain/skills/$s"
++  done
++  echo
++fi
++
++if [[ "${#STALE[@]}" -gt 0 ]]; then
++  echo "-- Viki references these skills but upstream no longer ships them:"
++  for v in "${STALE[@]}"; do
++    echo "  - vendor:gbrain/skills/$v"
++  done
++  echo
++fi
++
++if [[ "${#MISSING[@]}" -eq 0 && "${#STALE[@]}" -eq 0 ]]; then
++  echo "✓ Viki is in sync with upstream gbrain skills."
++fi
++
++# Exit non-zero if there's drift so CI / scheduled runs can alert.
++if [[ "${#MISSING[@]}" -gt 0 || "${#STALE[@]}" -gt 0 ]]; then
++  exit 2
++fi
+diff --git a/scripts/upgrade-anvil.sh b/scripts/upgrade-anvil.sh
+new file mode 100755
+index 0000000..0636528
+--- /dev/null
++++ b/scripts/upgrade-anvil.sh
+@@ -0,0 +1,119 @@
++#!/usr/bin/env bash
++# scripts/upgrade-anvil.sh — rebase local patches onto latest upstream.
++#
++# Usage: make upgrade
++#
++# Rebase-based (no local reset --hard). Adapted from
++# ~/code/forks/gastownhall/beads/scripts/upgrade-anvil.sh for gbrain's
++# upstream branch name (master, not main).
++#
++# Flow:
++#   1. Guards: clean tree, on anvil branch, upstream reachable
++#   2. Fetch upstream, show incoming commits
++#   3. git rebase upstream/master (preserves local patch commits; conflicts pause)
++#   4. make patches (regen from new SHAs) + amend last commit if diff
++#   5. Optional interactive push (force-with-lease) to origin/anvil
++
++set -euo pipefail
++
++RED='\033[0;31m'
++GRN='\033[0;32m'
++YLW='\033[0;33m'
++BLU='\033[0;34m'
++DIM='\033[2m'
++RST='\033[0m'
++
++info()  { echo -e "${BLU}▸${RST} $*"; }
++ok()    { echo -e "${GRN}✓${RST} $*"; }
++warn()  { echo -e "${YLW}⚠${RST} $*"; }
++die()   { echo -e "${RED}✗${RST} $*" >&2; exit 1; }
++dim()   { echo -e "${DIM}$*${RST}"; }
++
++# ── Guards ───────────────────────────────────────────────────────────────────
++
++BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null) || die "Not on a git branch"
++[ "$BRANCH" = "anvil" ] || die "Must be on the anvil branch (currently on: $BRANCH)"
++
++if ! git diff --quiet || ! git diff --cached --quiet; then
++    die "Working tree is dirty. Commit or stash changes before upgrading."
++fi
++
++PATCH_COUNT=$(find patches/ -maxdepth 1 -name '*.patch' 2>/dev/null | wc -l | tr -d ' ')
++[ "$PATCH_COUNT" -gt 0 ] || die "No patches found in patches/ — run 'make patches' first"
++
++# ── Fetch and preview ────────────────────────────────────────────────────────
++
++info "Fetching upstream..."
++git fetch upstream --quiet
++
++INCOMING=$(git log --oneline HEAD..upstream/master 2>/dev/null || true)
++INCOMING_COUNT=$(echo -n "$INCOMING" | grep -c '^' || true)
++
++if [ "$INCOMING_COUNT" -eq 0 ]; then
++    ok "Already up to date with upstream/master"
++    exit 0
++fi
++
++echo ""
++echo -e "${BLU}Incoming from upstream ($INCOMING_COUNT commits):${RST}"
++echo "$INCOMING" | head -20 | while read -r line; do dim "  $line"; done
++[ "$INCOMING_COUNT" -gt 20 ] && dim "  ... and $((INCOMING_COUNT - 20)) more"
++echo ""
++
++# ── Rebase local patches onto upstream/master ────────────────────────────────
++
++LOCAL_COMMITS=$(git rev-list --count upstream/master..HEAD)
++info "Rebasing $LOCAL_COMMITS local patch commit(s) onto upstream/master..."
++echo ""
++
++if ! git rebase upstream/master; then
++    echo ""
++    die "$(cat <<'EOF'
++Rebase conflict — resolve then continue:
++
++  1. Edit the conflicting file(s)
++  2. git add <file>
++  3. git rebase --continue
++
++To bail out (safe — no reset --hard has occurred):
++  git rebase --abort
++EOF
++)"
++fi
++
++ok "All $LOCAL_COMMITS patches preserved — anvil now at $(git describe --tags HEAD 2>/dev/null || git rev-parse --short HEAD)"
++echo ""
++
++# ── Regenerate patches/ from new SHAs ────────────────────────────────────────
++
++info "Regenerating patches/ from new SHAs..."
++make patches >/dev/null
++
++if ! git diff --quiet patches/; then
++    info "Amending tip commit with refreshed patches/..."
++    git add patches/
++    git commit --amend --no-edit --quiet
++    ok "Amended — tree clean"
++else
++    dim "  patches/ already current (no amend needed)"
++fi
++echo ""
++
++# ── Optional push ────────────────────────────────────────────────────────────
++
++if [ -t 0 ]; then
++    read -rp "$(echo -e "${BLU}▸${RST} Push to origin/anvil (force-with-lease)? [Y/n] ")" REPLY
++    REPLY=${REPLY:-Y}
++    if [[ "$REPLY" =~ ^[Yy]$ ]]; then
++        echo ""
++        git push --force-with-lease origin anvil
++    else
++        dim "  Skipped. Run: git push --force-with-lease origin anvil"
++    fi
++else
++    dim "  (non-interactive — skipping push prompt)"
++    dim "  Run: git push --force-with-lease origin anvil"
++fi
++
++echo ""
++ok "Upgrade complete."
+-- 
+2.50.1 (Apple Git-155)
+

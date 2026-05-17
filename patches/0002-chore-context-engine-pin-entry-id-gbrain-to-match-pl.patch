@@ -1,0 +1,32 @@
+From 109d8528ebc3313569170cd27e4e7f8ddb016622 Mon Sep 17 00:00:00 2001
+From: Hunter B Hough <git@hough.ink>
+Date: Sun, 17 May 2026 13:13:12 -0400
+Subject: [PATCH 2/3] chore(context-engine): pin entry id=gbrain to match
+ plugin id
+
+Aligns the context-engine plugin entry id with the parent plugin id in
+openclaw.plugin.json (both "gbrain"). Required so mill personas that
+reference vendor:gbrain resolve to the same plugin instance for both the
+manifest and the context-engine factory.
+
+Replayed via the anvil patch-management system (make upgrade).
+---
+ src/openclaw-context-engine.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/openclaw-context-engine.ts b/src/openclaw-context-engine.ts
+index 92320d5..2319219 100644
+--- a/src/openclaw-context-engine.ts
++++ b/src/openclaw-context-engine.ts
+@@ -50,7 +50,7 @@ interface PluginCtx {
+ }
+ 
+ const entry: PluginEntry = {
+-  id: 'gbrain-context-engine',
++  id: 'gbrain',
+   name: 'GBrain Context Engine',
+   description: 'Deterministic temporal/spatial context injection on every turn',
+ 
+-- 
+2.50.1 (Apple Git-155)
+
