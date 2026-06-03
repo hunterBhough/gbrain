@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   gitleaks:
-    runs-on: ubuntu-latest
+    runs-on: hough-labs-k3s
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
         with:
@@ -24,7 +24,7 @@ jobs:
     # ubuntu-latest is free 2-core/7GB. Larger runners (16-cores, etc.) require
     # a provisioned runner pool in repo settings. Falling back to default keeps
     # the matrix shard speedup (~5-6x via parallelism) at zero cost.
-    runs-on: ubuntu-latest
+    runs-on: hough-labs-k3s
     strategy:
       fail-fast: false
       matrix:
