@@ -75,12 +75,13 @@ describe('gbrain-context engine', () => {
     expect(result.systemPromptAddition).toContain('Live Context');
     expect(result.systemPromptAddition).toContain('America/Toronto');
     expect(result.systemPromptAddition).toContain('Markham');
-    // Should include home time since we're traveling (not US/Pacific)
-    expect(result.systemPromptAddition).toContain('Home (SF)');
-    expect(result.systemPromptAddition).toContain('PT');
+    // Should include home time since we're traveling (not the home zone)
+    expect(result.systemPromptAddition).toContain('Home (Leesburg, VA)');
+    // Zone abbreviation is Intl-derived, so it flips EST/EDT with DST.
+    expect(result.systemPromptAddition).toMatch(/E[SD]T/);
   });
 
-  it('uses US/Pacific when no location set', async () => {
+  it('uses the home default when no location set', async () => {
     tmpDir = makeWorkspace();
     const engine = createGBrainContextEngine({ workspaceDir: tmpDir });
 
@@ -89,9 +90,9 @@ describe('gbrain-context engine', () => {
       messages: [],
     });
 
-    expect(result.systemPromptAddition).toContain('San Francisco');
+    expect(result.systemPromptAddition).toContain('Leesburg, VA');
     // Should NOT have home time (already home)
-    expect(result.systemPromptAddition).not.toContain('Home (SF)');
+    expect(result.systemPromptAddition).not.toContain('Home (Leesburg, VA)');
   });
 
   it('passes messages through unchanged', async () => {
@@ -171,7 +172,7 @@ describe('gbrain-context engine', () => {
     });
 
     // Should still work with defaults
-    expect(result.systemPromptAddition).toContain('San Francisco');
+    expect(result.systemPromptAddition).toContain('Leesburg, VA');
     expect(result.systemPromptAddition).toContain('Live Context');
   });
 
@@ -288,7 +289,15 @@ describe('gbrain-context engine', () => {
       heartbeat: { garryAwake: true },
       calendar: {
         lastUpdated: staleTime,
-        events: [],
+        // Needs a real event: an empty array means "no calendar wired", which is
+        // the absent case, not the stale one.
+        events: [
+          {
+            summary: 'Standup',
+            start: staleTime,
+            end: new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString(),
+          },
+        ],
       },
     });
     const engine = createGBrainContextEngine({ workspaceDir: tmpDir });
@@ -299,6 +308,20 @@ describe('gbrain-context engine', () => {
     });
 
     expect(result.systemPromptAddition).toContain('Calendar cache >6h old');
+  });
+
+  it('does NOT flag a missing calendar cache as stale', async () => {
+    // No calendar integration wired at all. Warning the agent that a cache it
+    // never had is ">6h old" would fire on every turn forever.
+    tmpDir = makeWorkspace({ heartbeat: { garryAwake: true } });
+    const engine = createGBrainContextEngine({ workspaceDir: tmpDir });
+
+    const result = await engine.assemble({
+      sessionId: 'test-session',
+      messages: [],
+    });
+
+    expect(result.systemPromptAddition).not.toContain('Calendar cache >6h old');
   });
 
   it('injects open tasks from ops/tasks.md', async () => {
@@ -363,8 +386,8 @@ describe('gbrain-context engine', () => {
 
     expect(result.systemPromptAddition).toContain('America/Toronto');
     expect(result.systemPromptAddition).toContain('flight:AC8');
-    // Home time should appear because we're not in PT
-    expect(result.systemPromptAddition).toContain('Home (SF)');
+    // Home time should appear because we're not in the home zone
+    expect(result.systemPromptAddition).toContain('Home (Leesburg, VA)');
   });
 
   it('L0-A: active flight to an UNKNOWN airport emits NO concrete local time', async () => {

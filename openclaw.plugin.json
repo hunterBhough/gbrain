@@ -50,5 +50,6 @@
     "contextEngines": [
       "gbrain-context"
     ]
-  }
+  },
+  "kind": "context-engine"
 }

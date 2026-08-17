@@ -36,6 +36,7 @@ interface PluginEntryShape {
   id: string;
   name: string;
   description: string;
+  kind: string;
   register: (api: unknown) => void;
 }
 
@@ -43,7 +44,12 @@ describe('openclaw-context-engine plugin entry', () => {
   it('default export has the expected plugin-entry shape', () => {
     const entry = pluginEntry as PluginEntryShape;
     expect(entry).toBeDefined();
-    expect(entry.id).toBe('gbrain-context-engine');
+    // Plugin id, not engine id. These are deliberately different: the plugin is
+    // "gbrain" (matching openclaw.plugin.json and plugins.entries), while the
+    // engine it registers is ENGINE_ID ("gbrain-context"), which is what
+    // plugins.slots.contextEngine resolves against.
+    expect(entry.id).toBe('gbrain');
+    expect(entry.kind).toBe('context-engine');
     expect(entry.name).toBe('GBrain Context Engine');
     expect(typeof entry.description).toBe('string');
     expect(entry.description.length).toBeGreaterThan(0);

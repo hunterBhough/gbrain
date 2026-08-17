@@ -166,8 +166,14 @@ const AIRPORT_TZ: Record<string, string> = {
   LIS: 'Europe/Lisbon', BCN: 'Europe/Madrid',
 };
 
-const DEFAULT_TZ = 'US/Pacific';
-const DEFAULT_HOME = 'San Francisco';
+const DEFAULT_TZ = 'America/New_York';
+const DEFAULT_HOME = 'Leesburg, VA';
+/**
+ * Timezone identifiers that mean "in the home zone". Used to suppress the
+ * redundant home-time line while we're already at home. Hoisted to module
+ * scope because `generateLiveContext` runs on every `assemble()`.
+ */
+const HOME_TZ_ALIASES = new Set([DEFAULT_TZ, 'US/Eastern']);
 /**
  * Sentinel `tz` value emitted when an active flight points to an airport not in
  * AIRPORT_TZ. Pre-v0.32.5 this branch silently fell back to US/Pacific and
@@ -332,8 +338,12 @@ function resolveActivity(
   cache: CalendarCache | null,
   nowMs: number,
 ): { currentEvent: CalendarEvent | null; nextEvents: CalendarEvent[]; calendarStale: boolean } {
+  // No cache file at all is NOT a stale cache. Reporting "cache >6h old" when
+  // no calendar is wired fires the warning on every turn forever and points the
+  // agent at a refresh that will never happen. Absence is silent; only a cache
+  // that exists and has gone cold earns the warning.
   if (!cache?.events?.length) {
-    return { currentEvent: null, nextEvents: [], calendarStale: true };
+    return { currentEvent: null, nextEvents: [], calendarStale: false };
   }
 
   // Check staleness: if cache is >6 hours old, flag it
@@ -435,14 +445,16 @@ function generateLiveContext(workspaceDir: string): LiveContext {
   const wallClockQuietHours = time ? (time.hour >= 23 || time.hour < 8) : false;
   const quietHoursActive = !userAwake && wallClockQuietHours;
 
-  // Home time when traveling
+  // Home time when traveling. The zone abbreviation comes from Intl rather than
+  // a hardcoded suffix so it tracks DST (EST/EDT) instead of lying half the year.
   let homeTime: string | null = null;
-  if (location.tz !== DEFAULT_TZ && location.tz !== 'US/Pacific' && location.tz !== 'America/Los_Angeles') {
-    const ptFmt = new Intl.DateTimeFormat('en-US', {
+  if (!HOME_TZ_ALIASES.has(location.tz)) {
+    const homeFmt = new Intl.DateTimeFormat('en-US', {
       timeZone: DEFAULT_TZ,
       hour: 'numeric', minute: '2-digit', hour12: true, weekday: 'short',
+      timeZoneName: 'short',
     });
-    homeTime = ptFmt.format(new Date()) + ' PT';
+    homeTime = homeFmt.format(new Date());
   }
 
   // Active travel
@@ -511,7 +523,7 @@ function formatContextBlock(ctx: LiveContext): string {
   lines.push(`- **Location:** ${ctx.location.city} (source: ${ctx.location.source})`);
 
   if (ctx.homeTime) {
-    lines.push(`- **Home (SF):** ${ctx.homeTime}`);
+    lines.push(`- **Home (${DEFAULT_HOME}):** ${ctx.homeTime}`);
   }
   if (ctx.activeTravel) {
     lines.push(`- **Active travel:** ${ctx.activeTravel}`);

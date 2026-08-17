@@ -37,6 +37,14 @@ interface PluginEntry {
   id: string;
   name: string;
   description: string;
+  /**
+   * Plugin kind. The host reads this off the default export
+   * (`record.kind = definition?.kind ?? record.kind`) and only treats the
+   * plugin as a context-engine provider when it is present — without it the
+   * `plugins.slots.contextEngine` binding silently never resolves and
+   * `assemble()` is never called, even though the plugin reports `loaded`.
+   */
+  kind: 'context-engine';
   register(api: PluginApi): void;
 }
 
@@ -53,6 +61,7 @@ const entry: PluginEntry = {
   id: 'gbrain',
   name: 'GBrain Context Engine',
   description: 'Deterministic temporal/spatial context injection on every turn',
+  kind: 'context-engine',
 
   register(api: PluginApi) {
     api.registerContextEngine(ENGINE_ID, (ctx: PluginCtx) =>
